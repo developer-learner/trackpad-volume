@@ -9,7 +9,7 @@
 ## Project Overview
 
 **Name:** trackpad-volume
-**What it does:** macOS menubar volume & brightness control via Fn/trackpad gestures. Fn+vertical scroll → volume (media key simulation, posts `.systemDefined` NSEvent to `.cghidEventTap`), Fn+horizontal scroll → brightness (DisplayServices via dyld shared cache). Single-file Swift menubar app with CGEventTap.
+**What it does:** macOS menubar volume & brightness control via Fn/trackpad gestures. Fn+vertical scroll → volume (media key simulation, posts `.systemDefined` NSEvent to `.cghidEventTap`), Fn+horizontal scroll → brightness (same media-key mechanism, native OSD). Single-file Swift menubar app with CGEventTap.
 **Status:** Done — maintenance only
 
 ---
@@ -18,7 +18,7 @@
 
 ```
 Language:     Swift 5.9+
-Framework:    ApplicationServices (CGEventTap), ServiceManagement (login item), DisplayServices (brightness, dlopen'd from dyld shared cache)
+Framework:    ApplicationServices (CGEventTap), ServiceManagement (login item)
 Build:        Swift Package Manager
 Deploy:       scripts/deploy.sh → ~/Applications bundle, SMAppService login item
 ```
@@ -47,7 +47,7 @@ trackpad-volume/
 - `print()` is fine for CLI output (no logger library available/needed)
 - Prefer simple functions, no classes unless state requires it
 - **Volume** via media key simulation — posts `.systemDefined` NSEvent (subtype 8) to `.cghidEventTap`. No CoreAudio dependency. See `docs/ARCHITECTURE.md` for details.
-- **Brightness** via `DisplayServicesGetBrightness`/`SetBrightness` loaded with `dlopen` from dyld shared cache (Fn+horizontal swipe). No IOKit framework needed. On macOS 26+ (Tahoe) the framework binary is missing from disk but symbols are in the shared cache — `dlopen` succeeds, `dlsym(RTLD_DEFAULT)` would fail.
+- **Brightness** via the same media key simulation (`NX_KEYTYPE_BRIGHTNESS_UP/DOWN`, Fn+horizontal swipe) — native OS brightness OSD, no DisplayServices in the app. The DisplayServices/dlopen shared-cache trick survives only in the read-only smoke-check helper (see `docs/SMOKE-CHECK.md`).
 - Separate scroll accumulators per mode (`scrollAccumVolume`, `scrollAccumBrightness`), reset on gesture start and when Fn is absent; momentum events consumed iff their parent gesture was
 - Build with `swift build -c release`, binary at `.build/release/trackpad-volume`
 - Deploy with `scripts/deploy.sh` — builds, signs (`TrackpadVolume Dev`), installs to ~/Applications, registers SMAppService login item. No LaunchAgent (removed — see DECISIONS.md)
@@ -83,11 +83,11 @@ trackpad-volume/
 
 ## Current Focus
 
-**Done.** Media key simulation volume control + DisplayServices brightness control. See `docs/ARCHITECTURE.md` for the full system design. Binary builds with `swift build -c release`.
+**Done.** Volume and brightness both via media key simulation. See `docs/ARCHITECTURE.md` for the full system design. Binary builds with `swift build -c release`.
 
 **Remaining notes:**
-- Volume delegates to macOS volume subsystem — no device management, no custom HUD needed (OS provides native OSD)
-- Brightness silently no-ops if `dlopen` or `dlsym` fails (e.g., pre-Tahoe macOS without DisplayServices framework, or if the API changes in a future release)
+- Both controls delegate to macOS media-key subsystems — no device management, no custom HUD, the OS provides the native OSDs
+- Steps are on the OS 1/16 grid (6.25%) for both volume and brightness
 
 ---
 
@@ -140,3 +140,4 @@ trackpad-volume/
 | 2026-07-17 | CLAUDE.md and ARCHITECTURE.md were rewritten (2026-06-27, uncommitted) to describe a media-key volume implementation — including a correction-log row claiming it was done — while `main.swift` at HEAD still used the CoreAudio three-tier fallback. The docs described a plan as a completed fact. | Docs follow verified code, never precede it. Before writing "X was replaced/removed," confirm the code change exists in the working tree and cite the verification (build + smoke evidence). A correction-log row claiming completion is itself a completion claim and needs the same proof. |
 | 2026-07-17 | The draft media-key snippet used key state `0x00`/`0x01` in `data1` — the OS silently ignores events with that encoding (no error, no volume change). Correct NX encoding is `0x0A00` (down) / `0x0B00` (up), mirrored into `modifierFlags`. | Verify media-key posting by osascript volume readback, not by absence of errors. Also: the *posting process* must hold the Accessibility grant — a test binary run from an untrusted shell posts silently-dropped events; run the deployed app via `open -n --args --post-volume-key` instead. |
 | 2026-07-17 | Three-tier CoreAudio fallback replaced with media key simulation for real: posts `.systemDefined` NSEvent (subtype 8) to `.cghidEventTap`. Removed `CoreAudio` import, `cachedDeviceID`, `deviceListenerCallback`, `VolumeHUDView`, and all fallback paths. `pxPerStepVolume` retuned 48 → 16 (OS step is 6.25% vs old 20%). | Verified 2026-07-17: osascript readback 20 → 19 → 25 (OS 1/16-grid snap), single instance confirmed via pgrep. |
+| 2026-07-17 | Brightness had no on-screen feedback — DisplayServices `SetBrightness` changes the value silently, unlike the volume path which got the native OSD from media keys. | Brightness switched to `NX_KEYTYPE_BRIGHTNESS_UP` (2) / `NX_KEYTYPE_BRIGHTNESS_DOWN` (3) through the same `postMediaKey` path; DisplayServices removed from the app (kept read-only in the smoke-check readback script). `pxPerStepBrightness` 11 → 16, step cap ±5 → ±1 (OS step is 6.25% vs old 2%). Verified by DisplayServices readback: 0.8600 → 0.8125 → 0.8750, 1/16-grid snap. |

@@ -49,8 +49,8 @@ A Swift menubar app with a CGEventTap intercepting scroll-wheel events when Fn (
 the HID event tap). The OS handles device selection, mixing, mute, and shows
 its native volume OSD — no CoreAudio, no custom HUD.
 
-**Brightness:** `DisplayServicesGetBrightness`/`SetBrightness` loaded at runtime
-via `dlopen` from the dyld shared cache. Works on Apple Silicon (macOS 26+).
+**Brightness:** same mechanism — synthesized `NX_KEYTYPE_BRIGHTNESS_UP/DOWN`
+media key events, with the OS showing its native brightness OSD.
 
 ## Requirements
 

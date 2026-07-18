@@ -1,8 +1,8 @@
 # TESTING.md — Testing Strategy
 
 > Strategy and conventions, not results.
-> This project has no unit-test suite — event taps, media key posting, and
-> DisplayServices are hardware/TCC-bound APIs that cannot be unit tested
+> This project has no unit-test suite — event taps and media key posting
+> are hardware/TCC-bound APIs that cannot be unit tested
 > without a real, permission-granted session.
 
 ---
@@ -37,8 +37,8 @@ Run the deployed app and verify each scenario:
 
 | Scenario | Steps | Expected |
 |----------|-------|----------|
-| Normal | Fn+horizontal swipe | Brightness changes smoothly |
-| External monitor | Connect external display | Brightness adjusts on built-in display (only CGMainDisplayID) |
+| Normal | Fn+horizontal swipe | Brightness changes; native macOS brightness OSD appears |
+| External monitor | Connect external display | Brightness follows the OS's brightness-key routing (same display as physical F1/F2) |
 | Min edge | Swipe left repeatedly | Brightness stays at 0 |
 | Max edge | Swipe right repeatedly | Brightness stays at 1 |
 
@@ -63,7 +63,6 @@ Run the deployed app and verify each scenario:
 
 ## What We Don't Test
 
-- Media key handling internals (OS volume subsystem — Apple tests those)
-- DisplayServices internals (private framework, tested by Apple)
+- Media key handling internals (OS volume/brightness subsystems — Apple tests those)
 - CGEventTap (system API, tested by Apple)
 - NSStatusItem / NSMenu rendering (AppKit, tested by Apple)

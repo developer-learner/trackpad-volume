@@ -18,8 +18,6 @@
 
 ## Icebox (someday/maybe)
 
-- Brightness for the display under the cursor (currently main display only)
-- Brightness via media key simulation too (`NX_KEYTYPE_BRIGHTNESS_UP/DOWN`) — would gain the native OSD and drop the DisplayServices dlopen; loses the finer 2% step granularity
 - Support for tap-hold instead of Fn modifier (e.g., three-finger scroll)
 - Notarized distribution (requires Apple Developer Program + hardened runtime entitlements)
 
@@ -31,7 +29,8 @@
 |------|-----------|-------|
 | Initial CLI prototype | 2026-06-04 | Basic Fn+scroll volume via CoreAudio |
 | Three-tier volume fallback | 2026-06-04 | Superseded 2026-07-17 by media keys |
-| DisplayServices brightness | 2026-06-04 | Via `dlopen` from dyld shared cache |
+| DisplayServices brightness | 2026-06-04 | Superseded 2026-07-17 by media keys (native OSD) |
+| Brightness media keys + native OSD | 2026-07-17 | `NX_KEYTYPE_BRIGHTNESS_UP/DOWN`, DisplayServices path removed |
 | dlsym UB fix | 2026-06-04 | Guard null pointer before `unsafeBitCast` |
 | Menubar app | 2026-06-04 | NSStatusItem, Quit, Launch at Login toggle |
 | Custom icon | 2026-06-04 | Trackpad + chevron, template-aware |

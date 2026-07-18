@@ -83,6 +83,16 @@ user-facing feedback must use non-blocking dispatch only.
 
 **Do not suggest:** Falling back to ad-hoc if the identity is missing, or adding Apple Developer Program enrollment. Hard-fail with setup instructions.
 
+## 2026-07-17 — Brightness via media key simulation (native OSD)
+
+**Decision:** Control brightness by posting `NX_KEYTYPE_BRIGHTNESS_UP` (2) / `NX_KEYTYPE_BRIGHTNESS_DOWN` (3) through the same `postMediaKey` path as volume, replacing the dlopen'd `DisplayServicesSet/GetBrightness` calls. Steps clamped to ±1 per scroll event, `pxPerStepBrightness = 16.0`.
+
+**Alternatives considered:** Keep DisplayServices and add a custom brightness HUD (re-introduces the HUD complexity the volume refactor deleted); DisplayServices + trigger the OSD separately (no public API for that).
+
+**Reason:** Gains the native macOS brightness OSD for free, removes the private-framework dlopen from the app, and unifies volume and brightness on one mechanism. Cost: step granularity coarsens from 2% to the OS's 6.25% grid — same trade already accepted for volume. Verified 2026-07-17 by DisplayServices readback (0.8600 → 0.8125 → 0.8750, 1/16-grid snap).
+
+**Do not suggest:** Re-adding DisplayServices set-calls to the app. Read-only DisplayServices use remains fine for verification tooling (SMOKE-CHECK readback script).
+
 ---
 
 > Add new decisions above this line, newest first.

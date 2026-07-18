@@ -5,8 +5,7 @@ import ServiceManagement
 // MARK: - Configuration
 
 private let pxPerStepVolume: Double = 16.0
-private let pxPerStepBrightness: Double = 11.0
-private let brightnessStepScale: Float = 0.02
+private let pxPerStepBrightness: Double = 16.0
 private let debugPrints = false
 
 
@@ -17,10 +16,12 @@ private var scrollAccumBrightness: Double = 0
 private var consumeMomentum = false
 private var eventTap: CFMachPort?
 
-// MARK: - Volume Control (media key simulation)
+// MARK: - Media Key Simulation (volume & brightness)
 
 private let NX_KEYTYPE_SOUND_UP: Int32 = 0
 private let NX_KEYTYPE_SOUND_DOWN: Int32 = 1
+private let NX_KEYTYPE_BRIGHTNESS_UP: Int32 = 2
+private let NX_KEYTYPE_BRIGHTNESS_DOWN: Int32 = 3
 
 private func postMediaKey(_ keyType: Int32, down: Bool) {
     // NX system-defined event: data1 high word = key type,
@@ -51,34 +52,13 @@ private func changeVolume(deltaSteps: Int) {
 }
 
 
-// MARK: - Brightness Control
-
-private typealias DisplayServicesGetBrightness = @convention(c) (CGDirectDisplayID, UnsafeMutablePointer<Float>) -> Int32
-private typealias DisplayServicesSetBrightness = @convention(c) (CGDirectDisplayID, Float) -> Int32
-
-private let displayServices: (get: DisplayServicesGetBrightness?, set: DisplayServicesSetBrightness?) = {
-    guard let handle = dlopen(
-        "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices",
-        RTLD_LAZY
-    ) else { return (nil, nil) }
-    guard let symGet = dlsym(handle, "DisplayServicesGetBrightness"),
-          let symSet = dlsym(handle, "DisplayServicesSetBrightness") else {
-        return (nil, nil)
-    }
-    let get = unsafeBitCast(symGet, to: DisplayServicesGetBrightness.self)
-    let set = unsafeBitCast(symSet, to: DisplayServicesSetBrightness.self)
-    return (get, set)
-}()
-
 private func changeBrightness(deltaSteps: Int) {
     guard deltaSteps != 0 else { return }
-    guard let get = displayServices.get, let set = displayServices.set else { return }
-
-    var brightness: Float = 0
-    guard get(CGMainDisplayID(), &brightness) == 0 else { return }
-
-    brightness = max(0, min(1, brightness + Float(deltaSteps) * brightnessStepScale))
-    _ = set(CGMainDisplayID(), brightness)
+    let keyType = deltaSteps > 0 ? NX_KEYTYPE_BRIGHTNESS_UP : NX_KEYTYPE_BRIGHTNESS_DOWN
+    for _ in 0..<abs(deltaSteps) {
+        postMediaKey(keyType, down: true)
+        postMediaKey(keyType, down: false)
+    }
 }
 
 
@@ -124,7 +104,7 @@ private let eventCallback: CGEventTapCallBack = { proxy, type, event, refcon in
 
         if absX > absY {
             scrollAccumBrightness -= deltaX
-            let steps = max(-5, min(5, Int(scrollAccumBrightness / pxPerStepBrightness)))
+            let steps = max(-1, min(1, Int(scrollAccumBrightness / pxPerStepBrightness)))
             if steps != 0 {
                 changeBrightness(deltaSteps: steps)
                 if debugPrints {
@@ -299,11 +279,20 @@ private func setupEventTap() {
 
 // MARK: - Entry
 
-// Smoke-test hook (see docs/SMOKE-CHECK.md): post one volume key and exit.
+// Smoke-test hooks (see docs/SMOKE-CHECK.md): post one media key and exit.
 // Must run via LaunchServices (`open --args`) so TCC evaluates the app's own grant.
 if let flagIndex = CommandLine.arguments.firstIndex(of: "--post-volume-key") {
     let direction = CommandLine.arguments.count > flagIndex + 1 ? CommandLine.arguments[flagIndex + 1] : "down"
     let keyType = direction == "up" ? NX_KEYTYPE_SOUND_UP : NX_KEYTYPE_SOUND_DOWN
+    postMediaKey(keyType, down: true)
+    postMediaKey(keyType, down: false)
+    usleep(300_000)
+    exit(0)
+}
+
+if let flagIndex = CommandLine.arguments.firstIndex(of: "--post-brightness-key") {
+    let direction = CommandLine.arguments.count > flagIndex + 1 ? CommandLine.arguments[flagIndex + 1] : "down"
+    let keyType = direction == "up" ? NX_KEYTYPE_BRIGHTNESS_UP : NX_KEYTYPE_BRIGHTNESS_DOWN
     postMediaKey(keyType, down: true)
     postMediaKey(keyType, down: false)
     usleep(300_000)

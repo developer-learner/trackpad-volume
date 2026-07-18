@@ -14,7 +14,7 @@ let volume: Float32 = 0.2
 func changeVolume(deltaSteps: Int) { ... }
 
 // ✅ guard-let early return over nested if-let
-guard let get = displayServices.get else { return }
+guard let event = event?.cgEvent else { return }
 
 // ❌ Never force-unwrap (!) unless proven safe in the same line
 let x = dict["key"]!  // NO

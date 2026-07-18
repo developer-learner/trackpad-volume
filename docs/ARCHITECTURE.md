@@ -7,7 +7,7 @@
 
 ## System Overview
 
-Single-file Swift menubar app (`main.swift`) that installs a CGEventTap to intercept scroll-wheel events. Fn+vertical scroll controls volume by synthesizing media key press/release events (`.systemDefined` NSEvent, subtype 8) posted to `.cghidEventTap`, bypassing CoreAudio entirely. Fn+horizontal scroll controls display brightness via DisplayServices (dlopen'd from dyld shared cache). Launch at Login via SMAppService; a single-instance guard prevents duplicate taps.
+Single-file Swift menubar app (`main.swift`) that installs a CGEventTap to intercept scroll-wheel events. Fn+vertical scroll controls volume by synthesizing media key press/release events (`.systemDefined` NSEvent, subtype 8) posted to `.cghidEventTap`, bypassing CoreAudio entirely. Fn+horizontal scroll controls display brightness the same way (brightness media keys). Launch at Login via SMAppService; a single-instance guard prevents duplicate taps.
 
 ---
 
@@ -20,7 +20,7 @@ Single-file Swift menubar app (`main.swift`) that installs a CGEventTap to inter
 3. Callback checks `flags` for Fn (`.maskSecondaryFn`) — if absent, both accumulators reset and the event passes through unchanged
 4. On gesture start (`scrollPhase == began`), both accumulators reset — no residue from earlier gestures
 5. Horizontal vs vertical: `abs(axis2)` vs `abs(axis1)` — whichever dominates routes to its mode (brightness or volume respectively)
-6. Each mode has its own scroll accumulator (`scrollAccumVolume`, `scrollAccumBrightness`); `Int(accumulator / pxPerStep)` clamped to [-1, 1] for volume, [-5, 5] for brightness
+6. Each mode has its own scroll accumulator (`scrollAccumVolume`, `scrollAccumBrightness`); `Int(accumulator / pxPerStep)` clamped to [-1, 1] for both modes
 7. Mode-specific function called (`changeVolume` / `changeBrightness`) with signed step count, accumulator decremented by `steps * pxPerStep`
 8. Event consumed (return nil) → scroll is suppressed, page does not move
 
@@ -63,28 +63,11 @@ Volume moves in the OS-fixed step of 1/16 (6.25%) per key press. Steps are clamp
 
 ## Brightness Control
 
-Display brightness is controlled through `DisplayServicesGetBrightness`/`DisplayServicesSetBrightness` loaded at runtime via `dlopen` from the dyld shared cache. `delta = Float(deltaSteps) * 0.02` (2% per step, ±5 steps max per event).
+`changeBrightness(deltaSteps:)` uses the same media-key path as volume: press + release of `NX_KEYTYPE_BRIGHTNESS_UP` (2) / `NX_KEYTYPE_BRIGHTNESS_DOWN` (3) via `postMediaKey`. The OS shows its native brightness OSD and steps brightness on its own 1/16 (6.25%) grid; steps are clamped to [-1, 1] per scroll event, `pxPerStepBrightness = 16.0` (matching volume). Verified 2026-07-17 by DisplayServices readback: 0.8600 → 0.8125 → 0.8750, snapping onto the 1/16 grid.
 
-### Loading Approach
+**History:** brightness previously used `DisplayServicesGetBrightness`/`SetBrightness` dlopen'd from the dyld shared cache (2% per step, ±5 per event, no OSD). Replaced 2026-07-17 to gain the native OSD and drop the private-API dependency. The DisplayServices/dlopen notes (Tahoe's on-disk framework binary is missing but the shared-cache `dlopen` succeeds; IOKit paths don't work on Apple Silicon) remain relevant only for read-only verification tooling (see SMOKE-CHECK.md).
 
-```swift
-guard let handle = dlopen(
-    "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices",
-    RTLD_LAZY
-) else { return (nil, nil) }
-let get = dlsym(handle, "DisplayServicesGetBrightness")
-let set = dlsym(handle, "DisplayServicesSetBrightness")
-```
-
-On macOS 26+ (Tahoe), `DisplayServices.framework` binary is **missing from disk** — the symlink `Versions/Current/DisplayServices` points to a non-existent binary. However, the symbols are available through the dyld shared cache, and `dlopen` succeeds. `RTLD_DEFAULT` (used by `dlsym` without `dlopen`) would fail because the framework isn't pre-loaded.
-
-### Why not IOKit
-
-`AppleLMUController` service does not exist on Apple Silicon Macs. `IODisplayConnect` also absent. `AppleARMBacklight` in IORegistry has no user-client for programmatic writes — IORegistry writes are ignored. The `brightness` CLI (nriley) returns `kIOReturnUnsupported` on this hardware.
-
-### Target Display
-
-Controls the main display (`CGMainDisplayID()`, always returns 1 on single-display MacBooks). Does not enumerate or select external displays. `pxPerStepBrightness = 11.0`. Activated by Fn+horizontal two-finger swipe (axis2 dominates axis1).
+The OS targets whichever display it considers active for brightness keys — same behavior as the physical F1/F2 keys.
 
 ---
 
@@ -132,8 +115,7 @@ On `.tapDisabledByTimeout` or `.tapDisabledByUserInput`, the callback re-enables
 | Constant | Value | Purpose |
 |----------|-------|---------|
 | `pxPerStepVolume` | 16.0 | Scroll pixels per volume step (one 6.25% media-key step each) |
-| `pxPerStepBrightness` | 11.0 | Scroll pixels per brightness step |
-| `brightnessStepScale` | 0.02 | Float delta per brightness step (2% of full scale) |
+| `pxPerStepBrightness` | 16.0 | Scroll pixels per brightness step (OS step is 1/16 = 6.25%) |
 | `NX_KEYTYPE_SOUND_UP` | 0 | Media key constant for volume up |
 | `NX_KEYTYPE_SOUND_DOWN` | 1 | Media key constant for volume down |
 
@@ -172,14 +154,14 @@ CGEvent (scroll wheel)
 scrollAccum += delta
   │
   ▼
-steps = Int(scrollAccum / pxPerStep), clamped [-1, 1] volume; [-5, 5] brightness
+steps = Int(scrollAccum / pxPerStep), clamped [-1, 1] (both modes)
   │
   ├─ steps == 0? ── Yes ──► wait for next event
   │
   No
   │
   ▼
-changeVolume → media key press+release to .cghidEventTap   (or changeBrightness → DisplayServices)
+changeVolume / changeBrightness → media key press+release to .cghidEventTap
   │
   ▼
 scrollAccum -= steps * pxPerStep
@@ -202,5 +184,5 @@ macOS displays its own system volume OSD automatically when media key events are
 - **No input monitoring permission needed** — `.cgSessionEventTap` uses Accessibility API only. The same grant covers posting the synthesized media key events.
 - **Accessibility permission:** verified on macOS 26 (Tahoe). The input-monitoring boundary is the surface Apple moves most — re-check on every major OS bump.
 - **Volume granularity is OS-fixed** at 1/16 (6.25%) per media-key step. Finer control would require Shift+key semantics (1/64 steps) — not implemented.
-- **Brightness uses DisplayServices via dyld shared cache.** Framework binary may be missing on macOS 26+ (Tahoe) but `dlopen` succeeds. Silently no-ops if `dlopen` or `dlsym` fails (e.g., future macOS version removes the symbols from shared cache).
+- **Brightness uses media key simulation** (same path and TCC requirement as volume). The smoke-check readback helper still uses DisplayServices via dyld shared cache — see SMOKE-CHECK.md.
 - **Modal conflicts:** Fn+horizontal two-finger swipe has no system-wide binding on macOS. Diagonal scrolls are dominated by whichever axis has larger magnitude; an exact tie is consumed but does nothing.
