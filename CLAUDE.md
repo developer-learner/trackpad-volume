@@ -9,8 +9,8 @@
 ## Project Overview
 
 **Name:** trackpad-volume
-**What it does:** macOS menu-bar-less volume & brightness control via Fn/trackpad gestures. Fn+vertical scroll → volume (CoreAudio three-tier fallback), Fn+horizontal scroll → brightness (DisplayServices via dyld shared cache). Built as a Swift CLI with CGEventTap.
-**Status:** In Development
+**What it does:** macOS menubar volume & brightness control via Fn/trackpad gestures. Fn+vertical scroll → volume (media key simulation, posts `.systemDefined` NSEvent to `.cghidEventTap`), Fn+horizontal scroll → brightness (DisplayServices via dyld shared cache). Single-file Swift menubar app with CGEventTap.
+**Status:** Done — maintenance only
 
 ---
 
@@ -18,9 +18,9 @@
 
 ```
 Language:     Swift 5.9+
-Framework:    CoreAudio, ApplicationServices (CGEventTap), DisplayServices (brightness, dlopen'd from dyld shared cache)
+Framework:    ApplicationServices (CGEventTap), ServiceManagement (login item), DisplayServices (brightness, dlopen'd from dyld shared cache)
 Build:        Swift Package Manager
-Deploy:       LaunchAgent (launchctl)
+Deploy:       scripts/deploy.sh → ~/Applications bundle, SMAppService login item
 ```
 
 ---
@@ -46,16 +46,11 @@ trackpad-volume/
 - Single-file Swift CLI — keep it that way unless it grows significantly
 - `print()` is fine for CLI output (no logger library available/needed)
 - Prefer simple functions, no classes unless state requires it
-- **Three-tier CoreAudio volume fallback** — see `docs/ARCHITECTURE.md` for full details:
-  1. Per-channel scalar (element 1) — headphones, instant
-  2. Main element scalar — monophonic devices
-  3. Virtual master volume (`'vmvc'`) — MacBook speakers, slightly more latency under fast scroll
-  4. NSAppleScript fallback — in-process, no subprocess
+- **Volume** via media key simulation — posts `.systemDefined` NSEvent (subtype 8) to `.cghidEventTap`. No CoreAudio dependency. See `docs/ARCHITECTURE.md` for details.
 - **Brightness** via `DisplayServicesGetBrightness`/`SetBrightness` loaded with `dlopen` from dyld shared cache (Fn+horizontal swipe). No IOKit framework needed. On macOS 26+ (Tahoe) the framework binary is missing from disk but symbols are in the shared cache — `dlopen` succeeds, `dlsym(RTLD_DEFAULT)` would fail.
-- Separate scroll accumulators per mode (`scrollAccumVolume`, `scrollAccumBrightness`)
-- `let volDelta = deltaSteps * 16` — multiplier for osascript fallback (line 54)
+- Separate scroll accumulators per mode (`scrollAccumVolume`, `scrollAccumBrightness`), reset on gesture start and when Fn is absent; momentum events consumed iff their parent gesture was
 - Build with `swift build -c release`, binary at `.build/release/trackpad-volume`
-- Deploy as LaunchAgent: copy to ~/Applications/ + launchctl load
+- Deploy with `scripts/deploy.sh` — builds, signs (`TrackpadVolume Dev`), installs to ~/Applications, registers SMAppService login item. No LaunchAgent (removed — see DECISIONS.md)
 
 ---
 
@@ -66,21 +61,20 @@ trackpad-volume/
 **Code guardrails:**
 - **Do not add dependencies** without asking first
 - **Do not refactor files** unrelated to the current task
-- **Do not change the database schema** without explicit instruction
 - **Do not remove error handling** to simplify code
 - **Do not use `Any` type** — be specific
 - **Do not write `TODO` comments** — either implement it or raise it as a task
-- **Do not use `time.sleep()`** in production code — use proper async patterns
+- **Do not block the event-tap callback** — no synchronous UI, no slow syscalls; the CGEventTap contract requires prompt return (see DECISIONS.md)
 - **Do not commit secrets** — use `.env` and ensure `.gitignore` covers it
 
 **Doc references (read these before coding):**
-- **`docs/ARCHITECTURE.md`** — Three-tier volume fallback, event tap setup, device management. Read this first before touching volume control code.
+- **`docs/ARCHITECTURE.md`** — Media-key volume simulation, event tap setup, permission flow. Read this first before touching volume control code.
 - **`docs/DECISIONS.md`** — Architectural decision log. Check before suggesting alternatives.
 
-**Operating guardrails (from hard-won failures — see BLUEPRINT.md):**
+**Operating guardrails (from hard-won failures):**
 - **Do not set a thinking model as the active model.** Thinking models leave `content` empty and put output in `reasoning_content`, which breaks parsing. The model must be non-thinking local OR frontier.
 - **Do not retry the same failing fix more than twice.** Two strikes → escalate to a frontier model, or halt and leave a note.
-- **Do not trust your own "it works" — only passing tests confirm success.** Run `pytest`. The tests are ground truth, not your assessment. Do not mark a task done on self-judgment.
+- **Do not trust your own "it works" — only verified checks confirm success.** This project has no unit tests; ground truth is `docs/SMOKE-CHECK.md` (build + osascript volume readback + the manual checklist). Do not mark a task done on self-judgment.
 - **Do not proceed past an unreachable LM Studio or a missing service** — halt and report.
 - **Do not invent product or architecture decisions to fill an ambiguous spec** — that is the human's job. Halt and ask.
 - **Do not run destructive commands** (`rm -rf`, `git push --force`, drop tables, delete files outside the project) — halt and ask.
@@ -89,11 +83,10 @@ trackpad-volume/
 
 ## Current Focus
 
-**Done.** Three-tier CoreAudio volume control (headphones + speakers) + DisplayServices brightness control via Fn+⌥. See `docs/ARCHITECTURE.md` for the full system design. Binary builds with `swift build -c release`.
+**Done.** Media key simulation volume control + DisplayServices brightness control. See `docs/ARCHITECTURE.md` for the full system design. Binary builds with `swift build -c release`.
 
 **Remaining notes:**
-- Virtual master volume path has slightly more latency on fast flicks vs. headphone scalar path — known, acceptable
-- Delta multiplier for osascript fallback is 16 (16% per step on osascript 0–100 scale)
+- Volume delegates to macOS volume subsystem — no device management, no custom HUD needed (OS provides native OSD)
 - Brightness silently no-ops if `dlopen` or `dlsym` fails (e.g., pre-Tahoe macOS without DisplayServices framework, or if the API changes in a future release)
 
 ---
@@ -144,3 +137,6 @@ trackpad-volume/
 | 2026-06-04 | A framework was declared broken (writes silently no-op) based on incomplete hardware variation, not on framework failure. | When a system API returns success but has no observable effect, do not declare the framework broken. Isolate the variable (readback, different device, different API tier) before concluding. The failure mode was a read-only property, not a broken write path. |
 | 2026-06-04 | Code was elided as `...` in summaries, hiding logic that tripped privacy prompts on first run. | Every line of a diff or code block must be visible in the summary. Elision hides review surfaces. If the code is too long, split the message or paste the critical section in full. |
 | 2026-06-04 | Task was declared "done" based on self-assessment; the actual artifact didn't match. | Do not close a task on self-assessment. Ground truth is: a test passed, a file readback matches the requirement, a fresh clone builds. The agent's own "it works" statement is not evidence. Cite the specific verification that proves completion. |
+| 2026-07-17 | CLAUDE.md and ARCHITECTURE.md were rewritten (2026-06-27, uncommitted) to describe a media-key volume implementation — including a correction-log row claiming it was done — while `main.swift` at HEAD still used the CoreAudio three-tier fallback. The docs described a plan as a completed fact. | Docs follow verified code, never precede it. Before writing "X was replaced/removed," confirm the code change exists in the working tree and cite the verification (build + smoke evidence). A correction-log row claiming completion is itself a completion claim and needs the same proof. |
+| 2026-07-17 | The draft media-key snippet used key state `0x00`/`0x01` in `data1` — the OS silently ignores events with that encoding (no error, no volume change). Correct NX encoding is `0x0A00` (down) / `0x0B00` (up), mirrored into `modifierFlags`. | Verify media-key posting by osascript volume readback, not by absence of errors. Also: the *posting process* must hold the Accessibility grant — a test binary run from an untrusted shell posts silently-dropped events; run the deployed app via `open -n --args --post-volume-key` instead. |
+| 2026-07-17 | Three-tier CoreAudio fallback replaced with media key simulation for real: posts `.systemDefined` NSEvent (subtype 8) to `.cghidEventTap`. Removed `CoreAudio` import, `cachedDeviceID`, `deviceListenerCallback`, `VolumeHUDView`, and all fallback paths. `pxPerStepVolume` retuned 48 → 16 (OS step is 6.25% vs old 20%). | Verified 2026-07-17: osascript readback 20 → 19 → 25 (OS 1/16-grid snap), single instance confirmed via pgrep. |

@@ -38,7 +38,7 @@ private func helper() { ... }
 ```
 <type>: <short description>
 
-feat: add three-tier volume fallback
+feat: add media-key volume simulation
 fix: check dlsym return before unsafeBitCast
 chore: add ServiceManagement framework
 docs: update README for menubar app

@@ -34,7 +34,7 @@ one thing: Fn+trackpad volume and brightness, nothing else.
 ## What We Are Not Building
 
 - Not a media player controller (no play/pause/skip)
-- Not an on-screen display (no HUD)
+- Not an on-screen display (no custom HUD — the OS shows its native volume OSD)
 - Not a system preference pane
 - Not a subscription service
 - Not a menu bar app (uses status item only for Quit + Launch at Login)

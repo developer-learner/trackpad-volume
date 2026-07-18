@@ -21,6 +21,26 @@
 
 ## Decisions
 
+## 2026-07-17 — Volume via media key simulation (replaces CoreAudio + custom HUD)
+
+**Decision:** `changeVolume` posts synthesized media key events (`.systemDefined` NSEvent, subtype 8, `NX_KEYTYPE_SOUND_UP`/`DOWN`, key state `0x0A00`/`0x0B00`) to `.cghidEventTap`. The three-tier CoreAudio fallback, `cachedDeviceID` + property listener, NSAppleScript fallback, and the custom `VolumeHUD` window are all removed.
+
+**Alternatives considered:** Keeping CoreAudio (three-tier + AppleScript fallback, custom HUD) — worked but carried device management, thread-safety concerns, and a hand-rolled HUD. Pure NSAppleScript — previously tested, no benefit.
+
+**Reason:** Media keys delegate device selection, mixing, mute state, and the OSD to macOS. ~150 lines deleted. Same Accessibility grant covers posting. Verified 2026-07-17 by osascript readback (volume snaps on the OS 1/16 grid). Sensitivity retuned: `pxPerStepVolume` 48 → 16 to compensate for the smaller OS-fixed step (6.25% vs the old 20%).
+
+**Do not suggest:** Reintroducing CoreAudio for "finer control" (Shift+key 1/64 steps would be the path if ever needed), re-adding a custom HUD (2026-06-27 HUD decision below is **superseded** — the OS OSD replaces it), or changing the key-state encoding — `0x00`/`0x01` was a documented-but-wrong draft; the OS silently ignores it.
+
+## 2026-07-17 — SMAppService only; LaunchAgent removed; single-instance guard
+
+**Decision:** Launch at Login uses `SMAppService.mainApp` exclusively (menu toggle + `--register-login-item` flag used by deploy.sh). The LaunchAgent plist is gone; deploy.sh boots out and deletes any legacy agent. A startup guard exits if another instance with the same bundle ID is running.
+
+**Alternatives considered:** LaunchAgent only (previous deploy flow) — auto-restarts on deploy, but coexisted with the SMAppService menu toggle, so enabling both launched two instances at login.
+
+**Reason:** Two auto-start mechanisms + no instance guard = duplicate taps, duplicate menu icons, nondeterministic event consumption. One modern mechanism plus a guard removes the class of bug.
+
+**Do not suggest:** Re-adding a LaunchAgent for auto-restart, or removing the single-instance guard as "dead code".
+
 ## 2026-06-27 — No synchronous UI in event-tap callback path
 
 **Decision:** No synchronous UI (alerts, popups, modal dialogs, or anything
@@ -40,7 +60,10 @@ The CGEventTap contract requires callbacks to return promptly.
 **Do not suggest:** Re-adding synchronous UI in the callback path. Any
 user-facing feedback must use non-blocking dispatch only.
 
-## 2026-06-27 — Volume HUD: NSWindow + NSView draw(:), cursor-follows, no dependency
+## 2026-06-27 — [SUPERSEDED 2026-07-17] Volume HUD: NSWindow + NSView draw(:), cursor-follows, no dependency
+
+> Superseded by the media-key decision above — the custom HUD was removed;
+> the OS OSD replaces it. Kept for history.
 
 **Decision:** Implement the volume HUD as an `NSWindow` with a custom `NSView` subclass that draws via `draw(_:)`. Positioned top-center of the screen containing the cursor. Fades in over 0.15s, displays for 1.5s, fades out over 0.3s. Debounced via `cancelPreviousPerformRequests` pattern.
 

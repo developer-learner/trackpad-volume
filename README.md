@@ -7,8 +7,10 @@ Fn+vertical scroll → volume. Fn+horizontal swipe → brightness.
 
 1. Download `trackpad-volume.app` (ask the developer for the zip)
 2. Drag to `~/Applications`
-3. **Right-click → Open** the first time (ad-hoc signed, Gatekeeper bypass)
-4. Grant **Accessibility** permission when prompted
+3. **Right-click → Open** the first time (self-signed, Gatekeeper bypass)
+4. Click the menubar icon → **⚠️ Grant Accessibility Access…** — this opens
+   System Settings; enable trackpad-volume there. The app activates within a
+   couple of seconds, no relaunch needed.
 5. Use the menubar icon to toggle **Launch at Login**
 
 ## For developers (build from source)
@@ -29,7 +31,9 @@ cd trackpad-volume
 scripts/deploy.sh
 ```
 
-The script builds, creates `~/Applications/trackpad-volume.app`, and installs a LaunchAgent. Then grant Accessibility as above.
+The script builds, signs, installs `~/Applications/trackpad-volume.app`,
+registers Launch at Login (SMAppService), and launches the app. Then grant
+Accessibility via the menubar item as above.
 
 ## How it works
 
@@ -41,8 +45,9 @@ A Swift menubar app with a CGEventTap intercepting scroll-wheel events when Fn (
 | Fn + horizontal swipe | Brightness |
 | Regular scroll (no Fn) | Normal page scrolling |
 
-**Volume:** CoreAudio three-tier fallback (per-channel scalar → main element →
-virtual master `'vmvc'`) with NSAppleScript on a background thread as last resort.
+**Volume:** synthesized media key events (`NX_KEYTYPE_SOUND_UP/DOWN` posted to
+the HID event tap). The OS handles device selection, mixing, mute, and shows
+its native volume OSD — no CoreAudio, no custom HUD.
 
 **Brightness:** `DisplayServicesGetBrightness`/`SetBrightness` loaded at runtime
 via `dlopen` from the dyld shared cache. Works on Apple Silicon (macOS 26+).

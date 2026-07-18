@@ -5,7 +5,7 @@ APP_NAME="trackpad-volume"
 SRC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DEST_DIR="$HOME/Applications"
 BUNDLE_DIR="$DEST_DIR/$APP_NAME.app"
-LAUNCH_AGENT_DIR="$HOME/Library/LaunchAgents"
+LEGACY_AGENT="$HOME/Library/LaunchAgents/com.user.trackpad-volume.plist"
 
 SIGN_IDENTITY="TrackpadVolume Dev"
 
@@ -23,6 +23,16 @@ rm -f /tmp/.signtest
 echo "==> Building release binary..."
 swift build -c release --package-path "$SRC_DIR"
 
+echo "==> Stopping running instance (if any)..."
+pkill -x "$APP_NAME" 2>/dev/null || true
+
+echo "==> Migrating off legacy LaunchAgent (if present)..."
+if [ -f "$LEGACY_AGENT" ]; then
+    launchctl bootout "gui/$(id -u)" "$LEGACY_AGENT" 2>/dev/null || true
+    rm -f "$LEGACY_AGENT"
+    echo "    Removed $LEGACY_AGENT (launch-at-login now uses SMAppService)"
+fi
+
 echo "==> Copying to $BUNDLE_DIR..."
 rm -rf "$BUNDLE_DIR"
 mkdir -p "$BUNDLE_DIR/Contents/MacOS"
@@ -32,33 +42,13 @@ cp "$SRC_DIR/Info.plist" "$BUNDLE_DIR/Contents/Info.plist"
 echo "==> Signing app bundle..."
 codesign -fs "$SIGN_IDENTITY" "$BUNDLE_DIR"
 
-echo "==> Installing LaunchAgent..."
-mkdir -p "$LAUNCH_AGENT_DIR"
-cat > "$LAUNCH_AGENT_DIR/com.user.trackpad-volume.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>Label</key>
-    <string>com.user.trackpad-volume</string>
-    <key>ProgramArguments</key>
-    <array>
-        <string>$BUNDLE_DIR/Contents/MacOS/$APP_NAME</string>
-    </array>
-    <key>LimitLoadToSessionType</key>
-    <string>Aqua</string>
-    <key>RunAtLoad</key>
-    <true/>
-    <key>StandardOutPath</key>
-    <string>/tmp/trackpad-volume.log</string>
-    <key>StandardErrorPath</key>
-    <string>/tmp/trackpad-volume.log</string>
-</dict>
-</plist>
-EOF
-launchctl unload "$LAUNCH_AGENT_DIR/com.user.trackpad-volume.plist" 2>/dev/null || true
-launchctl load "$LAUNCH_AGENT_DIR/com.user.trackpad-volume.plist" 2>&1
+echo "==> Registering Launch at Login (SMAppService)..."
+"$BUNDLE_DIR/Contents/MacOS/$APP_NAME" --register-login-item \
+    || echo "    Registration failed — enable it from the menu bar icon instead."
+
+echo "==> Launching..."
+open "$BUNDLE_DIR"
 
 echo "==> Done. Binary at: $BUNDLE_DIR/Contents/MacOS/$APP_NAME"
 echo ""
-echo "To stop: launchctl unload $LAUNCH_AGENT_DIR/com.user.trackpad-volume.plist"
+echo "To quit: use the menu bar icon. To disable auto-start: toggle 'Launch at Login' there."

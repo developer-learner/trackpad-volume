@@ -6,9 +6,10 @@
 
 ## Status
 
-**Menubar app is built and working.** Fn+scroll volume (CoreAudio three-tier
-fallback + NSAppleScript), Fn+horizontal brightness (DisplayServices via
-`dlopen`). Custom status item icon. Launch at Login via SMAppService toggle.
-Packaging: `scripts/deploy.sh` generates `.app` bundle and LaunchAgent.
+**Menubar app is built, deployed, and verified (2026-07-17).** Fn+scroll volume
+via media key simulation (native OS OSD, no CoreAudio), Fn+horizontal brightness
+(DisplayServices via `dlopen`). Permission flow is menu-driven with polling (no
+relaunch needed after granting). Single-instance guard. Launch at Login via
+SMAppService only — legacy LaunchAgent removed, deploy.sh migrates old installs.
 
 Next session: check `tasks/BACKLOG.md` for any remaining polish items.

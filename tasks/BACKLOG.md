@@ -12,21 +12,14 @@
 
 ## Later
 
-### Code signing with stable identity
-**Priority:** P2
-**Why:** Rebuilds invalidate Accessibility TCC grant (ad-hoc signing changes identity each time). A self-signed dev cert would fix this.
-**Rough size:** Small
-
-### Remove stale template files
-**Priority:** P3
-**Why:** `BLUEPRINT.md`, `scripts/bootstrap.sh`, `scripts/new-project.sh` are template leftovers not used by this project.
-**Rough size:** Small
+(None.)
 
 ---
 
 ## Icebox (someday/maybe)
 
-- Add an on-screen display (HUD) for volume/brightness feedback
+- Brightness for the display under the cursor (currently main display only)
+- Brightness via media key simulation too (`NX_KEYTYPE_BRIGHTNESS_UP/DOWN`) — would gain the native OSD and drop the DisplayServices dlopen; loses the finer 2% step granularity
 - Support for tap-hold instead of Fn modifier (e.g., three-finger scroll)
 - Notarized distribution (requires Apple Developer Program + hardened runtime entitlements)
 
@@ -37,10 +30,17 @@
 | Task | Completed | Notes |
 |------|-----------|-------|
 | Initial CLI prototype | 2026-06-04 | Basic Fn+scroll volume via CoreAudio |
-| Three-tier volume fallback | 2026-06-04 | Per-channel → main → virtual master → AppleScript |
+| Three-tier volume fallback | 2026-06-04 | Superseded 2026-07-17 by media keys |
 | DisplayServices brightness | 2026-06-04 | Via `dlopen` from dyld shared cache |
 | dlsym UB fix | 2026-06-04 | Guard null pointer before `unsafeBitCast` |
-| Settability check | 2026-06-04 | `AudioObjectIsPropertySettable` before write |
 | Menubar app | 2026-06-04 | NSStatusItem, Quit, Launch at Login toggle |
 | Custom icon | 2026-06-04 | Trackpad + chevron, template-aware |
-| Packaging | 2026-06-04 | Info.plist tracked, deploy script, absolute LaunchAgent path |
+| Packaging | 2026-06-04 | Info.plist tracked, deploy script |
+| Stable code signing identity | 2026-06-27 | `TrackpadVolume Dev` self-signed cert, preserves TCC grant |
+| Custom volume HUD | 2026-06-27 | Removed 2026-07-17 — native OS OSD via media keys |
+| Media-key volume refactor | 2026-07-17 | Replaces CoreAudio tiers; verified by osascript readback |
+| Permission UX | 2026-07-17 | Menu deep-link + AXIsProcessTrusted polling, no relaunch |
+| Single instance + SMAppService | 2026-07-17 | LaunchAgent removed; deploy.sh migrates |
+| Momentum/accumulator fixes | 2026-07-17 | Flick no longer leaks into page; per-gesture accumulator reset |
+| CI for Swift | 2026-07-17 | Replaced dead Python-template workflow with macOS swift build |
+| Remove stale template files | 2026-07-17 | BLUEPRINT.md, bootstrap.sh, new-project.sh deleted |
