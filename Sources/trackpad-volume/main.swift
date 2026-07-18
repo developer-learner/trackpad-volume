@@ -1,15 +1,12 @@
 import Cocoa
 import ApplicationServices
-import CoreAudio
 import ServiceManagement
 
 // MARK: - Configuration
 
-private let pxPerStepVolume: Double = 48.0
+private let pxPerStepVolume: Double = 16.0
 private let pxPerStepBrightness: Double = 11.0
-private let volumeStepScale: Float32 = 0.2
-private let brightnessStepScale: Float32 = 0.02
-private let fallbackMultiplier: Int = 20
+private let brightnessStepScale: Float = 0.02
 private let debugPrints = false
 
 
@@ -17,100 +14,40 @@ private let debugPrints = false
 
 private var scrollAccumVolume: Double = 0
 private var scrollAccumBrightness: Double = 0
+private var consumeMomentum = false
 private var eventTap: CFMachPort?
-private var cachedDeviceID: AudioDeviceID = 0
-private let kVirtualMasterVolume: AudioObjectPropertySelector = 0x766D7663 // 'vmvc'
 
-// MARK: - Volume Control
+// MARK: - Volume Control (media key simulation)
 
-private func fallbackAppleScriptVolume(deltaSteps: Int) {
-    let volDelta = deltaSteps * fallbackMultiplier
-    DispatchQueue.global().async {
-        let script = "set volume output volume ((output volume of (get volume settings)) + \(volDelta))"
-        if let ascr = NSAppleScript(source: script) {
-            var error: NSDictionary?
-            ascr.executeAndReturnError(&error)
-        }
-    }
+private let NX_KEYTYPE_SOUND_UP: Int32 = 0
+private let NX_KEYTYPE_SOUND_DOWN: Int32 = 1
+
+private func postMediaKey(_ keyType: Int32, down: Bool) {
+    // NX system-defined event: data1 high word = key type,
+    // low word = key state (0x0A00 down, 0x0B00 up).
+    let keyState = down ? 0xA : 0xB
+    let data1 = Int((Int(keyType) << 16) | (keyState << 8))
+    let event = NSEvent.otherEvent(
+        with: .systemDefined,
+        location: .zero,
+        modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(keyState << 8)),
+        timestamp: 0,
+        windowNumber: 0,
+        context: nil,
+        subtype: 8,
+        data1: data1,
+        data2: -1
+    )
+    event?.cgEvent?.post(tap: .cghidEventTap)
 }
 
 private func changeVolume(deltaSteps: Int) {
     guard deltaSteps != 0 else { return }
-    let delta = Float32(deltaSteps) * volumeStepScale
-    let deviceID = cachedDeviceID
-    guard deviceID != 0 else { return }
-
-    var volume: Float32 = 0
-    var volumeSize = UInt32(MemoryLayout<Float32>.size)
-    var volumeAddr = AudioObjectPropertyAddress(
-        mSelector: kAudioDevicePropertyVolumeScalar,
-        mScope: kAudioDevicePropertyScopeOutput,
-        mElement: AudioObjectPropertyElement(1)
-    )
-
-    var useStereo = true
-    var status = AudioObjectGetPropertyData(
-        deviceID, &volumeAddr, 0, nil, &volumeSize, &volume
-    )
-    if status != noErr {
-        volumeAddr.mElement = kAudioObjectPropertyElementMain
-        useStereo = false
-        status = AudioObjectGetPropertyData(
-            deviceID, &volumeAddr, 0, nil, &volumeSize, &volume
-        )
+    let keyType = deltaSteps > 0 ? NX_KEYTYPE_SOUND_UP : NX_KEYTYPE_SOUND_DOWN
+    for _ in 0..<abs(deltaSteps) {
+        postMediaKey(keyType, down: true)
+        postMediaKey(keyType, down: false)
     }
-    if status != noErr {
-        volumeAddr.mSelector = kVirtualMasterVolume
-        status = AudioObjectGetPropertyData(
-            deviceID, &volumeAddr, 0, nil, &volumeSize, &volume
-        )
-    }
-    if status != noErr {
-        fallbackAppleScriptVolume(deltaSteps: deltaSteps)
-        return
-    }
-
-    var isSettable = DarwinBoolean(false)
-    let settableStatus = AudioObjectIsPropertySettable(deviceID, &volumeAddr, &isSettable)
-    guard settableStatus == noErr, isSettable.boolValue else {
-        fallbackAppleScriptVolume(deltaSteps: deltaSteps)
-        return
-    }
-
-    volume = max(0, min(1, volume + delta))
-    AudioObjectSetPropertyData(
-        deviceID, &volumeAddr, 0, nil,
-        UInt32(MemoryLayout<Float32>.size), &volume
-    )
-    if useStereo {
-        volumeAddr.mElement = AudioObjectPropertyElement(2)
-        AudioObjectSetPropertyData(
-            deviceID, &volumeAddr, 0, nil,
-            UInt32(MemoryLayout<Float32>.size), &volume
-        )
-    }
-
-    let currentLevel = volume
-    DispatchQueue.main.async {
-        VolumeHUD.show(level: currentLevel)
-    }
-}
-
-
-// MARK: - Device Listener
-
-private let deviceListenerCallback: AudioObjectPropertyListenerProc = { inObjectID, inNumberAddresses, inAddresses, inClientData in
-    var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-    var addr = AudioObjectPropertyAddress(
-        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-        mScope: kAudioObjectPropertyScopeGlobal,
-        mElement: kAudioObjectPropertyElementMain
-    )
-    AudioObjectGetPropertyData(
-        AudioObjectID(kAudioObjectSystemObject), &addr,
-        0, nil, &size, &cachedDeviceID
-    )
-    return 0
 }
 
 
@@ -145,121 +82,8 @@ private func changeBrightness(deltaSteps: Int) {
 }
 
 
-// MARK: - Volume HUD
-
-private class VolumeHUDView: NSView {
-    var level: Float = 0
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-
-        let w = bounds.width
-        let h = bounds.height
-        let corner: CGFloat = 12
-
-        ctx.saveGState()
-
-        let bgRect = bounds.insetBy(dx: 0, dy: 0)
-        let bgPath = NSBezierPath(roundedRect: bgRect, xRadius: corner, yRadius: corner)
-        NSColor.black.withAlphaComponent(0.55).setFill()
-        bgPath.fill()
-
-        NSColor.white.withAlphaComponent(0.15).setStroke()
-        bgPath.lineWidth = 1
-        bgPath.stroke()
-
-        let iconText = "🔊"
-        let iconAttr: [NSAttributedString.Key: Any] = [
-            .font: NSFont.systemFont(ofSize: 20),
-            .foregroundColor: NSColor.white.withAlphaComponent(0.9)
-        ]
-        let iconSize = (iconText as NSString).size(withAttributes: iconAttr)
-        let iconX: CGFloat = 20
-        let iconY = h - iconSize.height - 22
-        (iconText as NSString).draw(at: NSPoint(x: iconX, y: iconY), withAttributes: iconAttr)
-
-        let barH: CGFloat = 6
-        let barY: CGFloat = 16
-        let barInset: CGFloat = 20
-        let barW = w - barInset * 2
-
-        let barBgPath = NSBezierPath(roundedRect:
-            NSRect(x: barInset, y: barY, width: barW, height: barH),
-            xRadius: barH / 2, yRadius: barH / 2)
-        NSColor.white.withAlphaComponent(0.15).setFill()
-        barBgPath.fill()
-
-        let fillW = max(barH, barW * CGFloat(level))
-        if fillW > 0 {
-            let fillPath = NSBezierPath(roundedRect:
-                NSRect(x: barInset, y: barY, width: fillW, height: barH),
-                xRadius: barH / 2, yRadius: barH / 2)
-            NSColor.white.withAlphaComponent(0.9).setFill()
-            fillPath.fill()
-        }
-
-        ctx.restoreGState()
-    }
-}
-
-private struct VolumeHUD {
-    private static let window: NSWindow = {
-        let size = NSSize(width: 260, height: 72)
-        let rect = NSRect(origin: .zero, size: size)
-        let w = NSWindow(contentRect: rect, styleMask: .borderless, backing: .buffered, defer: false)
-        w.level = .floating
-        w.isOpaque = false
-        w.backgroundColor = .clear
-        w.hasShadow = true
-        w.alphaValue = 0
-        w.ignoresMouseEvents = true
-        w.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
-
-        let v = VolumeHUDView(frame: rect)
-        v.wantsLayer = true
-        w.contentView = v
-
-        return w
-    }()
-
-    private static var hideTimer: DispatchWorkItem?
-
-    static func show(level: Float) {
-        dispatchPrecondition(condition: .onQueue(.main))
-
-        guard let v = window.contentView as? VolumeHUDView else { return }
-        v.level = level
-        v.needsDisplay = true
-
-        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main!
-        let screenFrame = screen.frame
-
-        let originX = (screenFrame.width - window.frame.width) / 2 + screenFrame.origin.x
-        let originY = screenFrame.origin.y + screenFrame.height - window.frame.height - 60
-
-        window.setFrameOrigin(NSPoint(x: originX, y: originY))
-
-        if window.alphaValue < 0.5 {
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.15
-                window.animator().alphaValue = 1.0
-            }, completionHandler: {})
-        }
-
-        hideTimer?.cancel()
-        let work = DispatchWorkItem {
-            NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.3
-                window.animator().alphaValue = 0.0
-            }, completionHandler: {})
-        }
-        hideTimer = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
-    }
-}
-
-
 // MARK: - Permission Check
+
 private func checkAccessibility(prompt: Bool) -> Bool {
     let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
     let opts: CFDictionary = [key: prompt] as CFDictionary
@@ -268,13 +92,30 @@ private func checkAccessibility(prompt: Bool) -> Bool {
 
 // MARK: - Event Tap Callback
 
+private let kScrollPhaseBegan: Int64 = 1
+
 private let eventCallback: CGEventTapCallBack = { proxy, type, event, refcon in
     switch type {
     case .scrollWheel:
-        let flags = event.flags
-        guard flags.contains(.maskSecondaryFn) else {
+        // Momentum events carry no Fn flag; consume them iff the gesture that
+        // spawned them was consumed, so a flick doesn't leak into the page.
+        let momentumPhase = event.getIntegerValueField(.scrollWheelEventMomentumPhase)
+        if momentumPhase != 0 {
+            return consumeMomentum ? nil : Unmanaged.passUnretained(event)
+        }
+
+        guard event.flags.contains(.maskSecondaryFn) else {
+            consumeMomentum = false
+            scrollAccumVolume = 0
+            scrollAccumBrightness = 0
             return Unmanaged.passUnretained(event)
         }
+
+        if event.getIntegerValueField(.scrollWheelEventScrollPhase) == kScrollPhaseBegan {
+            scrollAccumVolume = 0
+            scrollAccumBrightness = 0
+        }
+        consumeMomentum = true
 
         let deltaY = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)
         let deltaX = event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)
@@ -351,18 +192,40 @@ private func statusBarIcon() -> NSImage {
 
 // MARK: - App Delegate
 
-class AppDelegate: NSObject, NSApplicationDelegate {
+class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var launchAtLoginItem: NSMenuItem?
+    private var permissionItem: NSMenuItem?
+    private var permissionTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMenuBar()
 
-        if !checkAccessibility(prompt: false) {
-            return
+        if checkAccessibility(prompt: false) {
+            accessibilityGranted()
+        } else {
+            // Poll so the tap starts as soon as the user grants access,
+            // without requiring a relaunch.
+            permissionTimer = Timer.scheduledTimer(withTimeInterval: 2.0, repeats: true) { [weak self] _ in
+                if checkAccessibility(prompt: false) {
+                    self?.accessibilityGranted()
+                }
+            }
         }
+    }
 
+    private func accessibilityGranted() {
+        permissionTimer?.invalidate()
+        permissionTimer = nil
+        permissionItem?.isHidden = true
         setupEventTap()
+    }
+
+    @objc private func openAccessibilitySettings() {
+        guard let url = URL(
+            string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        ) else { return }
+        NSWorkspace.shared.open(url)
     }
 
     @objc private func toggleLaunchAtLogin(_ sender: NSMenuItem) {
@@ -384,6 +247,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem?.button?.image = statusBarIcon()
 
         let menu = NSMenu()
+        menu.delegate = self
+
+        permissionItem = NSMenuItem(title: "⚠️ Grant Accessibility Access…",
+                                    action: #selector(openAccessibilitySettings),
+                                    keyEquivalent: "")
+        permissionItem?.isHidden = checkAccessibility(prompt: false)
+        menu.addItem(permissionItem!)
 
         launchAtLoginItem = NSMenuItem(title: "Launch at Login",
                                        action: #selector(toggleLaunchAtLogin(_:)),
@@ -398,26 +268,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         statusItem?.menu = menu
     }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        launchAtLoginItem?.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        permissionItem?.isHidden = eventTap != nil
+    }
 }
 
 // MARK: - Event Tap Setup
 
 private func setupEventTap() {
-    var initialSize = UInt32(MemoryLayout<AudioDeviceID>.size)
-    var initialAddr = AudioObjectPropertyAddress(
-        mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-        mScope: kAudioObjectPropertyScopeGlobal,
-        mElement: kAudioObjectPropertyElementMain
-    )
-    AudioObjectGetPropertyData(
-        AudioObjectID(kAudioObjectSystemObject), &initialAddr,
-        0, nil, &initialSize, &cachedDeviceID
-    )
-    AudioObjectAddPropertyListener(
-        AudioObjectID(kAudioObjectSystemObject), &initialAddr,
-        deviceListenerCallback, nil
-    )
-
     let eventMask = (1 << CGEventType.scrollWheel.rawValue) as CGEventMask
 
     guard let tap = CGEvent.tapCreate(
@@ -428,12 +288,51 @@ private func setupEventTap() {
         callback: eventCallback,
         userInfo: nil
     ) else {
+        if debugPrints { print("Event tap creation failed") }
         return
     }
     eventTap = tap
 
     let rls = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
     CFRunLoopAddSource(CFRunLoopGetCurrent(), rls, .commonModes)
+}
+
+// MARK: - Entry
+
+// Smoke-test hook (see docs/SMOKE-CHECK.md): post one volume key and exit.
+// Must run via LaunchServices (`open --args`) so TCC evaluates the app's own grant.
+if let flagIndex = CommandLine.arguments.firstIndex(of: "--post-volume-key") {
+    let direction = CommandLine.arguments.count > flagIndex + 1 ? CommandLine.arguments[flagIndex + 1] : "down"
+    let keyType = direction == "up" ? NX_KEYTYPE_SOUND_UP : NX_KEYTYPE_SOUND_DOWN
+    postMediaKey(keyType, down: true)
+    postMediaKey(keyType, down: false)
+    usleep(300_000)
+    exit(0)
+}
+
+if CommandLine.arguments.contains("--register-login-item") {
+    if SMAppService.mainApp.status == .enabled {
+        print("Already registered as a login item.")
+        exit(0)
+    }
+    do {
+        try SMAppService.mainApp.register()
+        print("Registered as a login item.")
+        exit(0)
+    } catch {
+        print("Login item registration failed: \(error)")
+        exit(1)
+    }
+}
+
+// Single-instance guard (skipped for bare `swift run` binaries with no bundle ID).
+if let bundleID = Bundle.main.bundleIdentifier {
+    let myPID = ProcessInfo.processInfo.processIdentifier
+    let others = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        .filter { $0.processIdentifier != myPID }
+    if !others.isEmpty {
+        exit(0)
+    }
 }
 
 let delegate = AppDelegate()
