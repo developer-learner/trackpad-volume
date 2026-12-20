@@ -225,9 +225,19 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func setupMenuBar() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem?.button?.image = statusBarIcon()
+        statusItem?.button?.toolTip = "Trackpad Volume"
 
         let menu = NSMenu()
         menu.delegate = self
+
+        let titleItem = NSMenuItem(title: "Trackpad Volume", action: nil, keyEquivalent: "")
+        titleItem.isEnabled = false
+        menu.addItem(titleItem)
+        let hintItem = NSMenuItem(title: "Fn + scroll up/down: volume · Fn + swipe left/right: brightness",
+                                  action: nil, keyEquivalent: "")
+        hintItem.isEnabled = false
+        menu.addItem(hintItem)
+        menu.addItem(NSMenuItem.separator())
 
         permissionItem = NSMenuItem(title: "⚠️ Grant Accessibility Access…",
                                     action: #selector(openAccessibilitySettings),
